@@ -580,80 +580,227 @@ router.get('/licencias-pago-directo', async (req, res) => {
     }
 });
 
-// 7. Informe General de Licencias Pagadas / No Pagadas / Maternal por Año y Doc (Imprimenopagadas.vb)
+// 7. Informe General de Licencias Pagadas / Impagas / Rechazadas / Maternal por Rango de Años (Unificado 100% con Dashboard y Auditoría Cuadratura Real)
 router.get('/general-pagos', async (req, res) => {
     try {
         const pool = req.db;
-        const anio = parseInt(req.query.anio || new Date().getFullYear(), 10);
-        const tipo = String(req.query.tipo || 'Todos'); // Todos | Maternal | Pagadas Resumen | Pagadas Detalle | No Pagadas
+        const curYear = new Date().getFullYear();
+        const rawDesde = parseInt(req.query.anioDesde || req.query.anio || curYear, 10);
+        const rawHasta = parseInt(req.query.anioHasta || req.query.anio || rawDesde, 10);
+        const anioDesde = Math.min(isNaN(rawDesde) ? curYear : rawDesde, isNaN(rawHasta) ? curYear : rawHasta);
+        const anioHasta = Math.max(isNaN(rawDesde) ? curYear : rawDesde, isNaN(rawHasta) ? curYear : rawHasta);
+
+        const criterio = req.query.criterio === 'recepcion' ? 'L.Recepcion' : 'L.Desde';
+        const fechaDesde = `${anioDesde}-01-01`;
+        const fechaHasta = `${anioHasta + 1}-01-01`;
+
+        // Tipos soportados:
+        // - 'Falta Cobrar Salud' (1. Impagas Inst. Salud — Falta por Cobrar Real: idéntico a Dashboard / Auditoría Cuadratura)
+        // - 'Rechazadas Pendientes' (2. Rechazadas — Pendientes de Descuento al Trabajador: $0 o con descuento parcial y diferencia pendiente)
+        // - 'Todas Impagas' | 'No Pagadas' (3. Todas las Impagas y Pendientes de Recupero: 1 + 2)
+        // - 'Pagadas' | 'Pagadas Resumen' | 'Pagadas Detalle' (4. Pagadas / Saldadas: Inst. Salud + Recuperadas 100% por Descuento)
+        // - 'Todos' (5. Todas las Licencias Convenio del Período)
+        // - 'Maternal' (6. Solo Licencias Maternales)
+        const tipo = String(req.query.tipo || 'Falta Cobrar Salud');
         const numeroDocumento = String(req.query.numeroDocumento || '').trim();
 
         const reqDb = pool.request();
-        reqDb.input('Anio', sql.Int, anio);
+        reqDb.input('FechaDesde', sql.Date, fechaDesde);
+        reqDb.input('FechaHasta', sql.Date, fechaHasta);
+
+        // Reglas idénticas a /api/dashboard/convenio-mensual y /api/dashboard/convenio-mensual/detalle
+        const montoBase = `(CASE WHEN COALESCE(L.PagoEstimado, 0) > 0 THEN COALESCE(L.PagoEstimado, 0) ELSE COALESCE(L.MontoDesc, 0) END)`;
+        const esSaldadaSalud = `
+            CASE
+                WHEN ISNULL(L.Rechazo, 0) = 1 THEN 0
+                WHEN COALESCE(DP.MontoSalud, 0) = 0 AND COALESCE(DP.CantDevolucion, 0) = 0 AND COALESCE(DP.MontoDescuentoBruto, 0) > 0 THEN 1
+                WHEN (ISNULL(S.Descripcion, '') LIKE '%FONASA%' OR F.UltimaPrev = 41) THEN
+                    CASE
+                        WHEN COALESCE(L.NumDias, 0) <= 3 AND COALESCE(DP.CantAporte, 0) > 0 THEN 1
+                        WHEN COALESCE(L.NumDias, 0) > 3 AND COALESCE(DP.CantAporte, 0) > 0 AND COALESCE(DP.CantSubsidio, 0) > 0 THEN 1
+                        ELSE 0
+                    END
+                ELSE
+                    CASE
+                        WHEN COALESCE(DP.CantAporte, 0) > 0 OR COALESCE(DP.CantSubsidio, 0) > 0 THEN 1
+                        ELSE 0
+                    END
+            END
+        `;
+        const montoDescEfectivo = `(CASE WHEN ISNULL(L.Rechazo, 0) = 1 AND COALESCE(DP.CantDevolucion, 0) = 0 AND COALESCE(DP.MontoSalud, 0) = 0 THEN COALESCE(DP.MontoDescuentoBruto, 0) ELSE 0 END)`;
+        const montoDescNoRech = `
+            (CASE
+                WHEN ISNULL(L.Rechazo, 0) = 0 AND COALESCE(DP.CantDevolucion, 0) = 0 AND COALESCE(DP.MontoDescuentoBruto, 0) > 0
+                     AND (COALESCE(DP.MontoSalud, 0) = 0 OR ISNULL(L.regularizado, 0) = 1)
+                THEN COALESCE(DP.MontoDescuentoBruto, 0)
+                ELSE 0
+            END)
+        `;
+        const montoRecibidoNoRech = `(COALESCE(DP.MontoSalud, 0) + ${montoDescNoRech})`;
+
+        const faltaCobrarSaludExpr = `
+            (CASE
+                WHEN ISNULL(L.Rechazo, 0) = 0 AND (${esSaldadaSalud}) = 0 AND ${montoBase} > ${montoRecibidoNoRech}
+                THEN ${montoBase} - ${montoRecibidoNoRech}
+                ELSE 0
+            END)
+        `;
+        const saldoPendienteRechExpr = `
+            (CASE
+                WHEN ISNULL(L.Rechazo, 0) = 1 AND ${montoBase} > ${montoDescEfectivo}
+                THEN ${montoBase} - ${montoDescEfectivo}
+                ELSE 0
+            END)
+        `;
+        const montoARecuperarExpr = `
+            (CASE
+                WHEN ISNULL(L.Rechazo, 0) = 0 THEN ${faltaCobrarSaludExpr}
+                ELSE ${saldoPendienteRechExpr}
+            END)
+        `;
 
         let extraWhere = '';
-        if (tipo === 'Maternal') {
+        if (tipo === 'Falta Cobrar Salud') {
+            extraWhere += ` AND ISNULL(L.Rechazo, 0) = 0 AND (${esSaldadaSalud}) = 0 `;
+        } else if (tipo === 'Rechazadas Pendientes' || tipo === 'Diferencias Descuento') {
+            extraWhere += ` AND ISNULL(L.Rechazo, 0) = 1 AND (${montoDescEfectivo} = 0 OR ${montoBase} > ${montoDescEfectivo}) `;
+        } else if (tipo === 'Todas Impagas' || tipo === 'No Pagadas') {
+            extraWhere += ` AND ((ISNULL(L.Rechazo, 0) = 0 AND (${esSaldadaSalud}) = 0) OR (ISNULL(L.Rechazo, 0) = 1 AND (${montoDescEfectivo} = 0 OR ${montoBase} > ${montoDescEfectivo}))) `;
+        } else if (tipo === 'Pagadas' || tipo === 'Pagadas Resumen' || tipo === 'Pagadas Detalle') {
+            extraWhere += ` AND ((ISNULL(L.Rechazo, 0) = 0 AND (${esSaldadaSalud}) = 1) OR (ISNULL(L.Rechazo, 0) = 1 AND ${montoDescEfectivo} > 0 AND ${montoDescEfectivo} >= ${montoBase})) `;
+        } else if (tipo === 'Maternal') {
             extraWhere += ' AND L.Maternal = 1 ';
-        } else if (tipo === 'Pagadas Resumen' || tipo === 'Pagadas Detalle' || tipo === 'Pagadas') {
-            extraWhere += ' AND ISNULL(D.MontoPag, 0) > 0 ';
-        } else if (tipo === 'No Pagadas') {
-            extraWhere += ' AND ISNULL(D.MontoPag, 0) = 0 ';
         }
 
         if (numeroDocumento) {
-            extraWhere += ' AND D.NumeroDocumento = @NumDoc ';
+            extraWhere += ' AND DP.NumeroDocumento = @NumDoc ';
             reqDb.input('NumDoc', sql.NVarChar, numeroDocumento);
         }
 
         const result = await reqDb.query(`
             SELECT
-                RTRIM(F.Rut) as Rut,
-                RTRIM(ISNULL(F.DV, '')) as DV,
+                YEAR(${criterio}) as AnioLicencia,
+                RTRIM(ISNULL(F.Rut, L.RutFuncionario)) as Rut,
+                RTRIM(ISNULL(F.DV, ISNULL(L.dv, ''))) as DV,
                 RTRIM(ISNULL(F.Nombre, '')) as Nombre,
                 RTRIM(ISNULL(F.Paterno, '')) as Paterno,
                 RTRIM(ISNULL(F.Materno, '')) as Materno,
-                ISNULL(F.CodUnidad, 0) as CodUnidad,
+                COALESCE(F.CodUnidad, 0) as CodUnidad,
+                RTRIM(ISNULL(E.Descripcion, '')) as Establecimiento,
+                CASE
+                    WHEN COALESCE(F.CodUnidad, 0) < 600 THEN 'Educación'
+                    ELSE 'Salud'
+                END as Sector,
+                CASE
+                    WHEN UPPER(RTRIM(ISNULL(F.vigencia, 'N'))) = 'S' THEN 'Vigente'
+                    ELSE 'No Vigente'
+                END as Vigencia,
+                RTRIM(ISNULL(F.vigencia, 'N')) as CodVigencia,
                 RTRIM(ISNULL(S.Descripcion, '')) as Salud,
                 RTRIM(ISNULL(P.Descripcion, '')) as Prevision,
                 RTRIM(L.NumeroLicencia) as NumeroLicencia,
+                CONVERT(varchar, L.Recepcion, 23) as Recepcion,
                 CONVERT(varchar, L.Desde, 23) as Desde,
                 CONVERT(varchar, L.Hasta, 23) as Hasta,
-                ISNULL(L.NumDias, 0) as NumDias,
+                COALESCE(L.NumDias, 0) as NumDias,
+                COALESCE(L.DiasAutorizados, 0) as DiasAutorizados,
                 RTRIM(ISNULL(L.PagoDirecto, '')) as PagoDirecto,
                 RTRIM(ISNULL(L.Tipo_enferm, '')) as TipoEnferm,
                 RTRIM(ISNULL(L.TipoLic, '')) as TipoLic,
                 ISNULL(L.Maternal, 0) as Maternal,
                 ISNULL(L.Rechazo, 0) as Rechazo,
+                ISNULL(L.regularizado, 0) as Reducida,
                 ISNULL(L.Retenida, 0) as Retenida,
-                ISNULL(L.PagoEstimado, 0) as PagoEstimado,
-                ISNULL(L.MontoDesc, 0) as MontoDesc,
+                COALESCE(L.PagoEstimado, 0) as PagoEstimado,
+                COALESCE(L.MontoDesc, 0) as MontoDesc,
+                ${montoBase} as MontoADescontar,
+                COALESCE(DP.MontoSubsidio, 0) as MontoSubsidio,
+                COALESCE(DP.MontoAporte, 0) as MontoAporte,
+                COALESCE(DP.MontoSalud, 0) as MontoSalud,
+                CASE WHEN COALESCE(DP.CantDevolucion, 0) = 0 THEN COALESCE(DP.MontoDescuentoBruto, 0) ELSE 0 END as MontoDescontado,
+                COALESCE(DP.MontoDevolucion, 0) as MontoDevolucion,
+                COALESCE(DP.CantDescuento, 0) as CantDescuentos,
+                (${esSaldadaSalud}) as EsSaldadaSalud,
+                ${faltaCobrarSaludExpr} as FaltaPorCobrarSalud,
+                ${saldoPendienteRechExpr} as SaldoPendienteRechazo,
+                ${montoARecuperarExpr} as MontoARecuperar,
                 RTRIM(ISNULL(L.Observacion, '')) as Observacion,
                 RTRIM(ISNULL(L.Obser_apelacion, '')) as ObserApelacion,
-                RTRIM(ISNULL(D.NumeroDocumento, '')) as NumeroDocumento,
-                RTRIM(ISNULL(D.Concepto, '')) as Concepto,
-                ISNULL(D.DiasPag, 0) as DiasPagados,
-                ISNULL(D.MontoPag, 0) as MontoPagado
+                RTRIM(ISNULL(DP.NumeroDocumento, '')) as NumeroDocumento,
+                RTRIM(ISNULL(DP.Concepto, '')) as Concepto,
+                COALESCE(DP.DiasPag, 0) as DiasPagados,
+                CASE WHEN ISNULL(L.Rechazo, 0) = 0 THEN ${montoRecibidoNoRech} ELSE ${montoDescEfectivo} END as MontoPagado
             FROM LIC_LICENCIA_ACTUAL L
-            INNER JOIN LIC_FUNCIONARIO F ON L.RutFuncionario = F.Rut
-            LEFT JOIN LIC_HISTORICO_PREVISION_ACTUAL HP
-                ON HP.Rut = F.Rut AND HP.Anio = YEAR(L.Desde) AND HP.Mes = MONTH(L.Desde)
-            LEFT JOIN LIC_SALUD S ON COALESCE(HP.CodSalud, TRY_CAST(F.UltimaPrev AS INT)) = S.CodSalud
+            LEFT JOIN LIC_FUNCIONARIO F ON L.RutFuncionario = F.Rut
+            LEFT JOIN LIC_ESTABLECIMIENTO E ON F.CodUnidad = E.CodUnidad
+            LEFT JOIN LIC_SALUD S ON F.UltimaPrev = S.CodSalud
+            LEFT JOIN (
+                SELECT Rut, Anio, Mes, MAX(CodPrevision) as CodPrevision
+                FROM LIC_HISTORICO_PREVISION_ACTUAL
+                GROUP BY Rut, Anio, Mes
+            ) HP ON HP.Rut = L.RutFuncionario AND HP.Anio = YEAR(L.Desde) AND HP.Mes = MONTH(L.Desde)
             LEFT JOIN LIC_PREVISION P ON HP.CodPrevision = P.CodPrevision
             LEFT JOIN (
                 SELECT
                     NumeroLicencia,
                     MAX(RTRIM(ISNULL(NumeroDocumento, ''))) as NumeroDocumento,
                     MAX(RTRIM(ISNULL(concepto, ''))) as Concepto,
-                    SUM(ISNULL(DiasPagados, 0)) as DiasPag,
-                    SUM(ISNULL(Monto, 0)) as MontoPag
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) <> 'Devolucion' THEN COALESCE(DiasPagados, 0) ELSE 0 END) as DiasPag,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) = 'Aporte' THEN COALESCE(Monto, 0) ELSE 0 END) as MontoAporte,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) NOT IN ('Aporte', 'Descuento', 'Devolucion') THEN COALESCE(Monto, 0) ELSE 0 END) as MontoSubsidio,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) NOT IN ('Descuento', 'Devolucion') THEN COALESCE(Monto, 0) ELSE 0 END) as MontoSalud,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) = 'Descuento' THEN COALESCE(Monto, 0) ELSE 0 END) as MontoDescuentoBruto,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) = 'Devolucion' THEN COALESCE(Monto, 0) ELSE 0 END) as MontoDevolucion,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) = 'Aporte' AND COALESCE(Monto, 0) > 0 THEN 1 ELSE 0 END) as CantAporte,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) NOT IN ('Aporte', 'Descuento', 'Devolucion') AND COALESCE(Monto, 0) > 0 THEN 1 ELSE 0 END) as CantSubsidio,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) = 'Descuento' AND COALESCE(Monto, 0) > 0 THEN 1 ELSE 0 END) as CantDescuento,
+                    SUM(CASE WHEN RTRIM(COALESCE(concepto, '')) = 'Devolucion' AND COALESCE(Monto, 0) > 0 THEN 1 ELSE 0 END) as CantDevolucion
                 FROM LIC_DETALLE_PAGO_ACTUAL
                 GROUP BY NumeroLicencia
-            ) D ON L.NumeroLicencia = D.NumeroLicencia
-            WHERE YEAR(L.Desde) = @Anio ${extraWhere}
-            ORDER BY L.Desde DESC
+            ) DP ON L.NumeroLicencia = DP.NumeroLicencia
+            WHERE RTRIM(ISNULL(L.PagoDirecto, '')) NOT IN ('Nula', 'Pago Directo', 'ACHS', 'ACHS OR', 'Mutual', 'Mutual OR', 'Otra', 'PPP')
+              AND ${criterio} >= @FechaDesde AND ${criterio} < @FechaHasta
+              ${extraWhere}
+            ORDER BY ${criterio} DESC, L.NumeroLicencia DESC
         `);
 
-        res.json({ status: 'ok', registros: result.recordset });
+        const registros = (result.recordset || []).map(r => {
+            const esRech = Boolean(r.Rechazo);
+            const esSald = Boolean(r.EsSaldadaSalud);
+            const mSalud = Number(r.MontoSalud || 0);
+            const mDesc = Number(r.MontoDescontado || 0);
+            const mRecup = Number(r.MontoARecuperar || 0);
+            let situacion = 'Saldada (Inst. de Salud)';
+            if (esRech) {
+                if (mRecup > 0) {
+                    situacion = mDesc > 0
+                        ? `Rechazada — Con Descuento Parcial (Pendiente)`
+                        : `Rechazada — Pendiente Descuento ($0)`;
+                } else {
+                    situacion = 'Rechazada — Recuperada 100% por Descuento';
+                }
+            } else if (esSald) {
+                situacion = mSalud === 0 && mDesc > 0
+                    ? 'Saldada (Descuento al Trabajador)'
+                    : 'Saldada (Inst. de Salud)';
+            } else {
+                situacion = mSalud > 0
+                    ? 'Impaga Inst. Salud — Pago Parcial Abierto'
+                    : 'Impaga Inst. Salud — Sin Pago ($0)';
+            }
+            return {
+                ...r,
+                SituacionCobro: situacion
+            };
+        });
+
+        res.json({
+            status: 'ok',
+            anioDesde,
+            anioHasta,
+            criterio: req.query.criterio === 'recepcion' ? 'recepcion' : 'desde',
+            registros
+        });
     } catch (err) {
         console.error('Error en GET /informes/general-pagos:', err);
         res.status(500).json({ error: 'Error consultando informe general de licencias' });

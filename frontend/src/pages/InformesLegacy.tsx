@@ -54,11 +54,17 @@ export default function InformesLegacy({ tabInicial = 'por-funcionario' }: Infor
   const [pdAnio, setPdAnio] = useState<number>(currentYear);
   const [registrosPD, setRegistrosPD] = useState<any[]>([]);
 
-  // --- TAB 5: GENERAL PAGOS / NO PAGADAS ANUAL ---
-  const [genAnio, setGenAnio] = useState<number>(currentYear);
-  const [genTipo, setGenTipo] = useState('Todos');
+  // --- TAB 5: GENERAL PAGOS / NO PAGADAS ANUAL (POR RANGO DE AÑOS — UNIFICADO CON CUADRATURA) ---
+  const [genAnioDesde, setGenAnioDesde] = useState<number>(currentYear);
+  const [genAnioHasta, setGenAnioHasta] = useState<number>(currentYear);
+  const [genCriterio, setGenCriterio] = useState<'desde' | 'recepcion'>('desde');
+  const [genTipo, setGenTipo] = useState('Falta Cobrar Salud');
+  const [genSector, setGenSector] = useState('TODOS');
+  const [genVigencia, setGenVigencia] = useState('TODOS');
   const [genNumDoc, setGenNumDoc] = useState('');
   const [registrosGeneral, setRegistrosGeneral] = useState<any[]>([]);
+  const generalTableRef = React.useRef<HTMLDivElement | null>(null);
+  const generalTopScrollRef = React.useRef<HTMLDivElement | null>(null);
 
   // --- TAB 6: CAPTURA SOFTLAND ---
   const [softTipo, setSoftTipo] = useState<'licencias' | 'pagos'>('licencias');
@@ -193,13 +199,17 @@ export default function InformesLegacy({ tabInicial = 'por-funcionario' }: Infor
     }
   };
 
-  // 5. Consultar Informe Anual General (Pagadas / No Pagadas / Maternal)
+  // 5. Consultar Informe Anual General (Pagadas / No Pagadas / Maternal por Rango de Años)
   const consultarGeneralPagos = async () => {
     setCargando(true);
     setMensaje(null);
     try {
+      const aDesde = Math.min(genAnioDesde, genAnioHasta);
+      const aHasta = Math.max(genAnioDesde, genAnioHasta);
       const params = new URLSearchParams({
-        anio: String(genAnio),
+        anioDesde: String(aDesde),
+        anioHasta: String(aHasta),
+        criterio: genCriterio,
         tipo: genTipo,
         numeroDocumento: genNumDoc.trim()
       });
@@ -207,6 +217,14 @@ export default function InformesLegacy({ tabInicial = 'por-funcionario' }: Infor
       const data = await res.json();
       if (res.ok && data.status === 'ok') {
         setRegistrosGeneral(data.registros || []);
+        if ((data.registros || []).length === 0) {
+          setMensaje({
+            tipo: 'info',
+            texto: `No se encontraron licencias para el período ${aDesde} - ${aHasta} con el criterio seleccionado`
+          });
+        }
+      } else {
+        setMensaje({ tipo: 'error', texto: data.error || 'Error consultando informe general' });
       }
     } catch {
       setMensaje({ tipo: 'error', texto: 'Error consultando informe general' });
@@ -214,6 +232,12 @@ export default function InformesLegacy({ tabInicial = 'por-funcionario' }: Infor
       setCargando(false);
     }
   };
+
+  const registrosGeneralFiltrados = registrosGeneral.filter(r => {
+    if (genSector !== 'TODOS' && r.Sector !== genSector) return false;
+    if (genVigencia !== 'TODOS' && r.Vigencia !== genVigencia) return false;
+    return true;
+  });
 
   // 6. Consultar Captura Softland
   const consultarSoftland = async () => {
@@ -1526,26 +1550,89 @@ export default function InformesLegacy({ tabInicial = 'por-funcionario' }: Infor
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex flex-wrap items-end gap-3">
               <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Año</label>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">Año Desde</label>
                 <input
                   type="number"
-                  value={genAnio}
-                  onChange={e => setGenAnio(Number(e.target.value))}
-                  className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg w-28 font-bold"
+                  min={2012}
+                  max={currentYear + 1}
+                  value={genAnioDesde}
+                  onChange={e => setGenAnioDesde(Number(e.target.value))}
+                  className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg w-24 font-bold text-[#016098]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-[#475569] mb-1">Filtro Estado / Tipo</label>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">Año Hasta</label>
+                <input
+                  type="number"
+                  min={2012}
+                  max={currentYear + 1}
+                  value={genAnioHasta}
+                  onChange={e => setGenAnioHasta(Number(e.target.value))}
+                  className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg w-24 font-bold text-[#016098]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">Criterio Fecha</label>
+                <select
+                  value={genCriterio}
+                  onChange={e => setGenCriterio(e.target.value as 'desde' | 'recepcion')}
+                  className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg bg-white font-semibold"
+                >
+                  <option value="desde">Fecha Inicio Reposo (Desde)</option>
+                  <option value="recepcion">Fecha Recepción Licencia</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">
+                  Estado de Pago / Cuadratura (Unificado con Dashboard)
+                </label>
                 <select
                   value={genTipo}
                   onChange={e => setGenTipo(e.target.value)}
+                  className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg bg-white font-bold text-[#016098]"
+                >
+                  <option value="Falta Cobrar Salud">
+                    1. Impagas Inst. Salud — Falta por Cobrar Real (Sin Pago $0 + Pago Parcial)
+                  </option>
+                  <option value="Rechazadas Pendientes">
+                    2. Rechazadas — Pendientes de Descuento al Trabajador ($0 + Descuento Parcial)
+                  </option>
+                  <option value="Todas Impagas">
+                    3. Todas las Impagas y Pendientes de Recupero (1 + 2: Inst. Salud + Rechazadas)
+                  </option>
+                  <option value="Pagadas">
+                    4. Pagadas / Saldadas (Saldadas Inst. Salud + Recuperadas 100% por Descuento)
+                  </option>
+                  <option value="Todos">
+                    5. Todas las Licencias Convenio del Período (100% Universo)
+                  </option>
+                  <option value="Maternal">
+                    6. Solo Licencias Maternales
+                  </option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">Sector</label>
+                <select
+                  value={genSector}
+                  onChange={e => setGenSector(e.target.value)}
                   className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg bg-white font-semibold"
                 >
-                  <option value="Todos">Todos</option>
-                  <option value="Maternal">Maternal</option>
-                  <option value="Pagadas Resumen">Pagadas Resumen</option>
-                  <option value="Pagadas Detalle">Pagadas Detalle</option>
-                  <option value="No Pagadas">No Pagadas</option>
+                  <option value="TODOS">Todos (Educación y Salud)</option>
+                  <option value="Educación">Educación</option>
+                  <option value="Salud">Salud</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] mb-1">Vigencia</label>
+                <select
+                  value={genVigencia}
+                  onChange={e => setGenVigencia(e.target.value)}
+                  className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg bg-white font-semibold"
+                >
+                  <option value="TODOS">Todas</option>
+                  <option value="Vigente">Vigente</option>
+                  <option value="No Vigente">No Vigente</option>
                 </select>
               </div>
               <div>
@@ -1555,144 +1642,405 @@ export default function InformesLegacy({ tabInicial = 'por-funcionario' }: Infor
                   value={genNumDoc}
                   onChange={e => setGenNumDoc(e.target.value)}
                   placeholder="Todos"
-                  className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg w-36"
+                  className="px-3 py-2 text-xs border border-[#cbd5e1] rounded-lg w-32"
                 />
               </div>
               <button
                 onClick={consultarGeneralPagos}
                 disabled={cargando}
-                className="px-5 py-2 bg-[#016098] text-white text-xs font-bold rounded-lg hover:bg-[#014b78]"
+                className="px-5 py-2 bg-[#016098] text-white text-xs font-bold rounded-lg hover:bg-[#014b78] cursor-pointer disabled:opacity-50"
               >
-                Generar Informe Anual
+                {cargando ? 'Consultando...' : 'Generar Informe'}
               </button>
             </div>
 
-            {registrosGeneral.length > 0 && (
+            {registrosGeneralFiltrados.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 <button
-                  onClick={() =>
+                  onClick={() => {
+                    const aDesde = Math.min(genAnioDesde, genAnioHasta);
+                    const aHasta = Math.max(genAnioDesde, genAnioHasta);
+                    const etiquetaAnios = aDesde === aHasta ? `${aDesde}` : `${aDesde}_a_${aHasta}`;
                     exportarGenericoExcel(
-                      registrosGeneral.map(r => ({
+                      registrosGeneralFiltrados.map(r => ({
+                        'Año': r.AnioLicencia || (r.Desde ? String(r.Desde).slice(0, 4) : ''),
                         'N° Licencia': r.NumeroLicencia,
                         'RUT': `${r.Rut}-${r.DV}`,
                         'Nombre': `${r.Nombre} ${r.Paterno} ${r.Materno}`.trim(),
+                        'Sector': r.Sector || '',
                         'Cenco': r.CodUnidad,
+                        'Establecimiento': r.Establecimiento || '',
+                        'Vigencia': r.Vigencia || '',
                         'Desde': formatDateDDMMYYYY(r.Desde),
                         'Hasta': formatDateDDMMYYYY(r.Hasta),
                         'Días Lic.': r.NumDias,
+                        'Días Autorizados': r.DiasAutorizados,
                         'Días Pagados': r.DiasPagados,
                         'Salud': r.Salud,
                         'Previsión': r.Prevision,
                         'Modalidad': r.PagoDirecto,
                         'Tipo Enferm.': r.TipoEnferm,
-                        'Pago Estimado ($)': r.PagoEstimado,
-                        'Monto Pagado ($)': r.MontoPagado,
-                        'N° Transferencia / Doc.': r.NumeroDocumento,
-                        'Concepto': r.Concepto
+                        'Rechazo': r.Rechazo ? 'SI' : 'NO',
+                        'Situación Cuadratura': r.SituacionCobro || '',
+                        'Pago Estimado ($)': Number(r.PagoEstimado || 0),
+                        'Monto a Descontar ($)': Number(r.MontoADescontar || 0),
+                        'Monto Subsidio ($)': Number(r.MontoSubsidio || 0),
+                        'Monto Aporte ($)': Number(r.MontoAporte || 0),
+                        'Monto Descontado ($)': Number(r.MontoDescontado || 0),
+                        'Monto a Recuperar ($)': Number(r.MontoARecuperar || 0),
+                        'Monto Total Pagado / Recuperado ($)': Number(r.MontoPagado || 0),
+                        'N° Transferencia / Doc.': r.NumeroDocumento || '',
+                        'Observación Licencia': r.Observacion || '',
+                        'Observación Apelación': r.ObserApelacion || ''
                       })),
-                      `Informe_Anual_${genTipo}_${genAnio}`
-                    )
-                  }
-                  className="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-lg hover:bg-emerald-700"
+                      `Informe_Anual_${genTipo.replace(/\s+/g, '_')}_${etiquetaAnios}`
+                    );
+                  }}
+                  className="px-4 py-2 bg-emerald-600 text-white text-xs font-bold rounded-lg hover:bg-emerald-700 cursor-pointer"
                 >
-                  Exportar a Excel ({registrosGeneral.length})
+                  📊 Exportar a Excel ({registrosGeneralFiltrados.length.toLocaleString('es-CL')})
                 </button>
                 <button
                   onClick={() => {
-                    const totEst = registrosGeneral.reduce((acc, r) => acc + Number(r.PagoEstimado || 0), 0);
-                    const totPag = registrosGeneral.reduce((acc, r) => acc + Number(r.MontoPagado || 0), 0);
+                    const aDesde = Math.min(genAnioDesde, genAnioHasta);
+                    const aHasta = Math.max(genAnioDesde, genAnioHasta);
+                    const etiquetaAnios = aDesde === aHasta ? `${aDesde}` : `${aDesde} AL ${aHasta}`;
+                    const totEst = registrosGeneralFiltrados.reduce((acc, r) => acc + Number(r.PagoEstimado || 0), 0);
+                    const totADesc = registrosGeneralFiltrados.reduce((acc, r) => acc + Number(r.MontoADescontar || 0), 0);
+                    const totSub = registrosGeneralFiltrados.reduce((acc, r) => acc + Number(r.MontoSubsidio || 0), 0);
+                    const totApo = registrosGeneralFiltrados.reduce((acc, r) => acc + Number(r.MontoAporte || 0), 0);
+                    const totDesc = registrosGeneralFiltrados.reduce((acc, r) => acc + Number(r.MontoDescontado || 0), 0);
+                    const totRecup = registrosGeneralFiltrados.reduce((acc, r) => acc + Number(r.MontoARecuperar || 0), 0);
                     exportToCorporatePDF({
-                      title: `INFORME ANUAL DE LICENCIAS MÉDICAS (${genTipo.toUpperCase()}) — AÑO ${genAnio}`,
+                      title: `INFORME DE LICENCIAS MÉDICAS (${genTipo.toUpperCase()}) — PERÍODO ${etiquetaAnios}`,
                       meta: [
-                        { label: 'Año', value: genAnio },
-                        { label: 'Filtro', value: genTipo }
+                        { label: 'Período Años', value: etiquetaAnios },
+                        { label: 'Filtro Estado', value: genTipo },
+                        { label: 'Sector / Vigencia', value: `${genSector} / ${genVigencia}` }
                       ],
                       kpis: [
-                        { label: 'Total Registros', value: registrosGeneral.length.toLocaleString('es-CL'), color: 'blue' },
-                        { label: 'Total Pago Estimado', value: formatCurrencyCLP(totEst), color: 'indigo' },
-                        { label: 'Total Monto Pagado', value: formatCurrencyCLP(totPag), color: 'emerald' }
+                        { label: 'Total Licencias', value: registrosGeneralFiltrados.length.toLocaleString('es-CL'), color: 'blue' },
+                        { label: 'Monto a Descontar', value: formatCurrencyCLP(totADesc), color: 'indigo' },
+                        { label: 'Monto Descontado', value: formatCurrencyCLP(totDesc), color: 'emerald' },
+                        { label: 'Monto a Recuperar', value: formatCurrencyCLP(totRecup), color: 'rose' }
                       ],
                       columns: [
                         { header: 'N° Licencia', key: 'NumeroLicencia' },
                         { header: 'RUT', key: 'RutFmt' },
                         { header: 'Funcionario', key: 'NombreFmt' },
-                        { header: 'Cenco', key: 'CodUnidad', align: 'center' },
+                        { header: 'Sector', key: 'Sector' },
+                        { header: 'Vigencia', key: 'Vigencia', align: 'center' },
                         { header: 'Desde / Hasta', key: 'PeriodoFmt', align: 'center' },
-                        { header: 'Días Lic/Pag', key: 'DiasFmt', align: 'center' },
                         { header: 'Salud', key: 'Salud' },
                         { header: 'Pago Estimado', key: 'EstimadoFmt', align: 'right' },
-                        { header: 'Monto Pagado', key: 'PagadoFmt', align: 'right' },
-                        { header: 'N° Transf.', key: 'DocFmt' }
+                        { header: 'Mto. a Descontar', key: 'ADescontarFmt', align: 'right' },
+                        { header: 'Subsidio', key: 'SubsidioFmt', align: 'right' },
+                        { header: 'Aporte', key: 'AporteFmt', align: 'right' },
+                        { header: 'Mto. Descontado', key: 'DescontadoFmt', align: 'right' },
+                        { header: 'Mto. a Recuperar', key: 'ARecuperarFmt', align: 'right' },
+                        { header: 'Obs. Apelación', key: 'ObserApelacion' }
                       ],
-                      rows: registrosGeneral.slice(0, 1000).map(r => ({
+                      rows: registrosGeneralFiltrados.slice(0, 1000).map(r => ({
                         NumeroLicencia: r.NumeroLicencia,
                         RutFmt: `${r.Rut}-${r.DV}`,
                         NombreFmt: `${r.Nombre} ${r.Paterno} ${r.Materno}`.trim(),
-                        CodUnidad: r.CodUnidad,
+                        Sector: r.Sector || '',
+                        Vigencia: r.Vigencia || '',
                         PeriodoFmt: `${formatDateDDMMYYYY(r.Desde)} al ${formatDateDDMMYYYY(r.Hasta)}`,
-                        DiasFmt: `${r.NumDias} / ${r.DiasPagados}`,
                         Salud: r.Salud,
                         EstimadoFmt: formatCurrencyCLP(r.PagoEstimado),
-                        PagadoFmt: formatCurrencyCLP(r.MontoPagado),
-                        DocFmt: r.NumeroDocumento || '-'
+                        ADescontarFmt: formatCurrencyCLP(r.MontoADescontar),
+                        SubsidioFmt: formatCurrencyCLP(r.MontoSubsidio),
+                        AporteFmt: formatCurrencyCLP(r.MontoAporte),
+                        DescontadoFmt: formatCurrencyCLP(r.MontoDescontado),
+                        ARecuperarFmt: formatCurrencyCLP(r.MontoARecuperar),
+                        ObserApelacion: r.ObserApelacion || ''
                       })),
                       totalsRow: {
                         NumeroLicencia: 'TOTAL',
                         EstimadoFmt: formatCurrencyCLP(totEst),
-                        PagadoFmt: formatCurrencyCLP(totPag)
+                        ADescontarFmt: formatCurrencyCLP(totADesc),
+                        SubsidioFmt: formatCurrencyCLP(totSub),
+                        AporteFmt: formatCurrencyCLP(totApo),
+                        DescontadoFmt: formatCurrencyCLP(totDesc),
+                        ARecuperarFmt: formatCurrencyCLP(totRecup)
                       }
                     });
                   }}
-                  className="px-4 py-2 bg-[#016098] text-white text-xs font-bold rounded-lg hover:bg-[#014b78]"
+                  className="px-4 py-2 bg-[#016098] text-white text-xs font-bold rounded-lg hover:bg-[#014b78] cursor-pointer"
                 >
-                  Exportar a PDF
+                  🖨️ Exportar a PDF
                 </button>
               </div>
             )}
           </div>
 
-          <div className="overflow-x-auto border border-[#e2e8f0] rounded-xl max-h-[460px]">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#f1f5f9] text-[#475569] sticky top-0">
-                <tr>
+          {/* Resumen explicativo en tarjetas con desglose de cuadratura */}
+          {registrosGeneralFiltrados.length > 0 && (() => {
+            const cantTotal = registrosGeneralFiltrados.length;
+            const cantEnCero = registrosGeneralFiltrados.filter(
+              r => Number(r.MontoSubsidio || 0) + Number(r.MontoAporte || 0) + Number(r.MontoDescontado || 0) === 0
+            ).length;
+            const cantConAbonoParcial = cantTotal - cantEnCero;
+            const sumPagoEstimado = registrosGeneralFiltrados.reduce((a, r) => a + Number(r.PagoEstimado || 0), 0);
+            const sumValorBase = registrosGeneralFiltrados.reduce((a, r) => a + Number(r.MontoADescontar || 0), 0);
+            const sumRescatadoMontoDesc = Math.max(0, sumValorBase - sumPagoEstimado);
+            const sumSubsidio = registrosGeneralFiltrados.reduce((a, r) => a + Number(r.MontoSubsidio || 0), 0);
+            const sumAporte = registrosGeneralFiltrados.reduce((a, r) => a + Number(r.MontoAporte || 0), 0);
+            const sumSalud = sumSubsidio + sumAporte;
+            const sumDescontado = registrosGeneralFiltrados.reduce((a, r) => a + Number(r.MontoDescontado || 0), 0);
+            const sumARecuperar = registrosGeneralFiltrados.reduce((a, r) => a + Number(r.MontoARecuperar || 0), 0);
+
+            return (
+              <div className="space-y-2 pt-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
+                  {/* Tarjeta 1: Licencias Filtradas */}
+                  <div className="bg-slate-50 border border-slate-200 border-l-4 border-l-[#016098] rounded-xl p-3">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                      1. Total Licencias en Nómina
+                    </span>
+                    <span className="text-lg font-extrabold text-[#016098] block mt-0.5">
+                      {cantTotal.toLocaleString('es-CL')}
+                    </span>
+                    <span className="text-[10px] text-slate-600 block mt-1 leading-tight">
+                      En $0 (sin abono): <strong>{cantEnCero.toLocaleString('es-CL')}</strong> • Con abono parcial:{' '}
+                      <strong>{cantConAbonoParcial.toLocaleString('es-CL')}</strong>
+                    </span>
+                  </div>
+
+                  {/* Tarjeta 2: Pago Estimado Original */}
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    <span className="text-[10px] font-bold uppercase text-slate-500 block">
+                      2. Pago Estimado (Col. Tabla)
+                    </span>
+                    <span className="text-sm font-extrabold text-slate-800 block mt-0.5">
+                      {formatCurrencyCLP(sumPagoEstimado)}
+                    </span>
+                    <span className="text-[10px] text-slate-500 block mt-1 leading-tight">
+                      Suma directa de la columna <code>PagoEstimado</code> (en algunas rechazadas figura en $0).
+                    </span>
+                  </div>
+
+                  {/* Tarjeta 3: Valor Base Real / Monto a Descontar */}
+                  <div className="bg-indigo-50/50 border border-indigo-200 rounded-xl p-3">
+                    <span className="text-[10px] font-bold uppercase text-indigo-700 block">
+                      3. Valor Base / Monto a Descontar
+                    </span>
+                    <span className="text-sm font-extrabold text-indigo-800 block mt-0.5">
+                      {formatCurrencyCLP(sumValorBase)}
+                    </span>
+                    <span className="text-[10px] text-indigo-700/90 block mt-1 leading-tight">
+                      Valor total de las licencias (rescata <strong>{formatCurrencyCLP(sumRescatadoMontoDesc)}</strong> desde{' '}
+                      <code>MontoDesc</code> cuando Estimado es $0).
+                    </span>
+                  </div>
+
+                  {/* Tarjeta 4: Abonos recibidos de Salud (Subsidio + Aporte) */}
+                  <div className="bg-blue-50/50 border border-blue-200 rounded-xl p-3">
+                    <span className="text-[10px] font-bold uppercase text-blue-700 block">
+                      4. Abonos Recibidos Salud (Sub+Apo)
+                    </span>
+                    <span className="text-sm font-extrabold text-blue-800 block mt-0.5">
+                      {formatCurrencyCLP(sumSalud)}
+                    </span>
+                    <span className="text-[10px] text-blue-700/90 block mt-1 leading-tight">
+                      Pagos parciales ya recibidos (Subsidio: <strong>{formatCurrencyCLP(sumSubsidio)}</strong> + Aporte:{' '}
+                      <strong>{formatCurrencyCLP(sumAporte)}</strong>).
+                    </span>
+                  </div>
+
+                  {/* Tarjeta 5: Abonos por Descuento RRHH */}
+                  <div className="bg-emerald-50/50 border border-emerald-200 rounded-xl p-3">
+                    <span className="text-[10px] font-bold uppercase text-emerald-700 block">
+                      5. Monto Ya Descontado (RRHH)
+                    </span>
+                    <span className="text-sm font-extrabold text-emerald-800 block mt-0.5">
+                      {formatCurrencyCLP(sumDescontado)}
+                    </span>
+                    <span className="text-[10px] text-emerald-700/90 block mt-1 leading-tight">
+                      Suma acumulada de descuentos por planilla ya aplicados a estas licencias.
+                    </span>
+                  </div>
+
+                  {/* Tarjeta 6: Saldo Neto Pendiente (Falta por Cobrar / Recuperar Real) */}
+                  <div className="bg-rose-50 border border-rose-300 border-l-4 border-l-rose-600 rounded-xl p-3">
+                    <span className="text-[10px] font-bold uppercase text-rose-800 block">
+                      6. Falta por Cobrar / Recuperar Real
+                    </span>
+                    <span className="text-base font-extrabold text-rose-700 block mt-0.5">
+                      {formatCurrencyCLP(sumARecuperar)}
+                    </span>
+                    <span className="text-[10px] text-rose-800 block mt-1 leading-tight">
+                      <strong>Saldo neto pendiente</strong> (Valor Base menos abonos recibidos de Salud o Descuentos).
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Controles y Barra Superior de Desplazamiento Horizontal */}
+          {registrosGeneralFiltrados.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 bg-slate-50 px-3 py-1.5 rounded-lg border border-slate-200">
+                <span>
+                  ↔️ Desliza la barra horizontal o usa los botones para visualizar las <strong>19 columnas</strong> de la grilla:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (generalTableRef.current) {
+                        generalTableRef.current.scrollBy({ left: -450, behavior: 'smooth' });
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded bg-white hover:bg-slate-100 text-[#016098] font-bold border border-slate-300 shadow-2xs cursor-pointer"
+                  >
+                    ◀ Izquierda
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (generalTableRef.current) {
+                        generalTableRef.current.scrollBy({ left: 450, behavior: 'smooth' });
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded bg-white hover:bg-slate-100 text-[#016098] font-bold border border-slate-300 shadow-2xs cursor-pointer"
+                  >
+                    Derecha ▶
+                  </button>
+                </div>
+              </div>
+
+              {/* Barra de scroll horizontal superior sincronizada */}
+              <div
+                ref={generalTopScrollRef}
+                onScroll={e => {
+                  if (generalTableRef.current) {
+                    generalTableRef.current.scrollLeft = e.currentTarget.scrollLeft;
+                  }
+                }}
+                className="overflow-x-scroll border border-slate-200 rounded-lg bg-slate-100 h-4"
+              >
+                <div className="min-w-[2350px] h-1"></div>
+              </div>
+            </div>
+          )}
+
+          <div
+            ref={generalTableRef}
+            onScroll={e => {
+              if (generalTopScrollRef.current) {
+                generalTopScrollRef.current.scrollLeft = e.currentTarget.scrollLeft;
+              }
+            }}
+            className="overflow-x-scroll overflow-y-auto border border-[#e2e8f0] rounded-xl max-h-[520px]"
+          >
+            <table className="w-full min-w-[2350px] text-left text-xs border-collapse">
+              <thead className="bg-[#016098] text-white sticky top-0 z-10">
+                <tr className="whitespace-nowrap">
+                  <th className="p-2.5">Año</th>
                   <th className="p-2.5">N° Licencia</th>
                   <th className="p-2.5">RUT</th>
                   <th className="p-2.5">Funcionario</th>
-                  <th className="p-2.5">Cenco</th>
-                  <th className="p-2.5">Desde / Hasta</th>
-                  <th className="p-2.5 text-center">Días Lic/Pag</th>
-                  <th className="p-2.5">Salud</th>
-                  <th className="p-2.5 text-right">Pago Estimado</th>
-                  <th className="p-2.5 text-right">Monto Pagado</th>
-                  <th className="p-2.5">N° Doc</th>
+                  <th className="p-2.5">Sector</th>
+                  <th className="p-2.5">Cenco / Establecimiento</th>
+                  <th className="p-2.5 text-center">Vigencia</th>
+                  <th className="p-2.5">Desde</th>
+                  <th className="p-2.5">Hasta</th>
+                  <th className="p-2.5 text-center">Días Lic/Aut/Pag</th>
+                  <th className="p-2.5">Salud / Previsión</th>
+                  <th className="p-2.5 text-center">Rechazo</th>
+                  <th className="p-2.5">Situación Cuadratura</th>
+                  <th className="p-2.5 text-right">Pago Estimado ($)</th>
+                  <th className="p-2.5 text-right">Monto a Descontar ($)</th>
+                  <th className="p-2.5 text-right">Monto Subsidio ($)</th>
+                  <th className="p-2.5 text-right">Monto Aporte ($)</th>
+                  <th className="p-2.5 text-right">Monto Descontado ($)</th>
+                  <th className="p-2.5 text-right bg-[#024a8d]">Monto a Recuperar ($)</th>
+                  <th className="p-2.5">N° Transferencia / Doc</th>
+                  <th className="p-2.5">Observación Licencia</th>
+                  <th className="p-2.5">Observación Apelación</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#e2e8f0]">
-                {registrosGeneral.slice(0, 500).map((r, i) => (
-                  <tr key={i} className="hover:bg-[#f8fafc]">
-                    <td className="p-2.5 font-bold text-[#016098]">{r.NumeroLicencia}</td>
-                    <td className="p-2.5">
+                {registrosGeneralFiltrados.slice(0, 500).map((r, i) => (
+                  <tr key={i} className="hover:bg-blue-50/40 whitespace-nowrap">
+                    <td className="p-2.5 font-semibold text-slate-600">
+                      {r.AnioLicencia || (r.Desde ? String(r.Desde).slice(0, 4) : '')}
+                    </td>
+                    <td className="p-2.5 font-bold text-[#016098] font-mono">{r.NumeroLicencia}</td>
+                    <td className="p-2.5 font-mono">
                       {r.Rut}-{r.DV}
                     </td>
-                    <td className="p-2.5 font-medium">{`${r.Nombre} ${r.Paterno} ${r.Materno}`.trim()}</td>
-                    <td className="p-2.5">{r.CodUnidad}</td>
-                    <td className="p-2.5">
-                      {formatDateDDMMYYYY(r.Desde)} al {formatDateDDMMYYYY(r.Hasta)}
+                    <td className="p-2.5 font-semibold text-slate-800">{`${r.Nombre} ${r.Paterno} ${r.Materno}`.trim()}</td>
+                    <td className="p-2.5 font-semibold text-slate-700">{r.Sector}</td>
+                    <td className="p-2.5 text-slate-700">
+                      <strong>{r.CodUnidad}</strong> {r.Establecimiento ? `— ${r.Establecimiento}` : ''}
                     </td>
                     <td className="p-2.5 text-center">
-                      {r.NumDias} / {r.DiasPagados}
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          r.Vigencia === 'Vigente'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {r.Vigencia}
+                      </span>
                     </td>
-                    <td className="p-2.5">{r.Salud}</td>
-                    <td className="p-2.5 text-right">${Number(r.PagoEstimado || 0).toLocaleString('es-CL')}</td>
+                    <td className="p-2.5">{formatDateDDMMYYYY(r.Desde)}</td>
+                    <td className="p-2.5">{formatDateDDMMYYYY(r.Hasta)}</td>
+                    <td className="p-2.5 text-center font-medium">
+                      {r.NumDias} / {r.DiasAutorizados} / <strong className="text-[#016098]">{r.DiasPagados}</strong>
+                    </td>
+                    <td className="p-2.5">
+                      <span className="font-semibold text-slate-800">{r.Salud || '—'}</span>
+                      {r.Prevision ? <span className="text-[10px] text-slate-500"> • {r.Prevision}</span> : null}
+                    </td>
+                    <td className="p-2.5 text-center">
+                      <span
+                        className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
+                          r.Rechazo ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {r.Rechazo ? 'SI' : 'NO'}
+                      </span>
+                    </td>
+                    <td className="p-2.5 font-semibold text-slate-700">
+                      {r.SituacionCobro || '—'}
+                    </td>
+                    <td className="p-2.5 text-right">
+                      ${Number(r.PagoEstimado || 0).toLocaleString('es-CL')}
+                    </td>
+                    <td className="p-2.5 text-right font-semibold text-indigo-700">
+                      ${Number(r.MontoADescontar || 0).toLocaleString('es-CL')}
+                    </td>
+                    <td className="p-2.5 text-right text-blue-700 font-medium">
+                      ${Number(r.MontoSubsidio || 0).toLocaleString('es-CL')}
+                    </td>
+                    <td className="p-2.5 text-right text-sky-700 font-medium">
+                      ${Number(r.MontoAporte || 0).toLocaleString('es-CL')}
+                    </td>
                     <td className="p-2.5 text-right font-bold text-emerald-700">
-                      ${Number(r.MontoPagado || 0).toLocaleString('es-CL')}
+                      ${Number(r.MontoDescontado || 0).toLocaleString('es-CL')}
                     </td>
-                    <td className="p-2.5">{r.NumeroDocumento || '-'}</td>
+                    <td className="p-2.5 text-right font-extrabold text-rose-700 bg-rose-50/50">
+                      ${Number(r.MontoARecuperar || 0).toLocaleString('es-CL')}
+                    </td>
+                    <td className="p-2.5 font-mono text-slate-700">{r.NumeroDocumento || '—'}</td>
+                    <td className="p-2.5 text-slate-600">{r.Observacion || '—'}</td>
+                    <td className="p-2.5 text-slate-700 font-medium">{r.ObserApelacion || '—'}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+          {registrosGeneralFiltrados.length > 500 && (
+            <p className="text-[11px] text-slate-500 text-right">
+              Mostrando las primeras 500 filas en pantalla para fluidez visual. La descarga en <strong>Excel (.xlsx)</strong> incluye la totalidad de los <strong>{registrosGeneralFiltrados.length.toLocaleString('es-CL')}</strong> registros.
+            </p>
+          )}
         </div>
       )}
 

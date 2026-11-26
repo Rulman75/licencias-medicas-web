@@ -1,6 +1,6 @@
 {
   "name": "backend",
-  "version": "2.9.2",
+  "version": "2.9.4",
   "description": "Sistema de Licencias Medicas CMDS",
   "main": "index.js",
   "scripts": {
