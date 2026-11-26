@@ -68,24 +68,24 @@ export default function Layout() {
           tipo: tipoUser,
           debeCambiarClave: debeCambiar
         });
-        if (debeCambiar) {
-          setEsCambioObligatorio(true);
-          setMostrarCambioClave(true);
-        }
-        // Verificar estado actualizado en el servidor (/api/auth/me)
+        // Verificar siempre el estado real actualizado en el servidor (/api/auth/me) antes de bloquear con modal obligatorio
         fetch('/api/auth/me')
           .then(r => (r.ok ? r.json() : null))
           .then(d => {
             if (d?.status === 'ok' && d.user) {
+              const requiereCambioReal = Boolean(d.user.debeCambiarClave);
               setUserData(prev => ({
                 ...prev,
                 tipo: (d.user.tipo || prev.tipo).trim().toUpperCase(),
                 unidad: d.user.unidad || prev.unidad,
-                debeCambiarClave: Boolean(d.user.debeCambiarClave)
+                debeCambiarClave: requiereCambioReal
               }));
-              if (d.user.debeCambiarClave) {
+              if (requiereCambioReal) {
                 setEsCambioObligatorio(true);
                 setMostrarCambioClave(true);
+              } else {
+                setEsCambioObligatorio(false);
+                setMostrarCambioClave(false);
               }
             }
           })
@@ -124,6 +124,9 @@ export default function Layout() {
       if (!res.ok || data.status !== 'ok') {
         setMsgCambioClave({ tipo: 'err', texto: data.message || 'No se pudo actualizar la contraseña.' });
       } else {
+        if (data.token) {
+          localStorage.setItem('token', data.token);
+        }
         setMsgCambioClave({ tipo: 'ok', texto: data.message || 'Contraseña actualizada correctamente.' });
         setEsCambioObligatorio(false);
         setUserData(prev => ({ ...prev, debeCambiarClave: false }));
@@ -133,7 +136,7 @@ export default function Layout() {
         setTimeout(() => {
           setMostrarCambioClave(false);
           setMsgCambioClave(null);
-        }, 1200);
+        }, 900);
       }
     } catch {
       setMsgCambioClave({ tipo: 'err', texto: 'Error de conexión con el servidor.' });
@@ -1107,12 +1110,20 @@ export default function Layout() {
                 />
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
-                {!esCambioObligatorio && (
+              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-200">
+                {esCambioObligatorio ? (
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    className="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-bold rounded-xl cursor-pointer"
+                  >
+                    Cerrar Sesión
+                  </button>
+                ) : (
                   <button
                     type="button"
                     onClick={() => setMostrarCambioClave(false)}
-                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl"
+                    className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl cursor-pointer"
                   >
                     Cancelar
                   </button>

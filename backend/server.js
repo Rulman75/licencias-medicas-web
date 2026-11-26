@@ -342,8 +342,22 @@ app.post('/api/auth/change-password', async (req, res) => {
             exitoso: true
         });
 
+        // Emitir un nuevo JWT con debeCambiarClave: false para actualizar localStorage del cliente y evitar loop
+        const refreshedToken = jwt.sign(
+            {
+                username: uRow.Usuario,
+                nombreCompleto: req.user.nombreCompleto || uRow.Usuario,
+                tipo: req.user.tipo || 'U',
+                unidad: req.user.unidad || 'cmds',
+                debeCambiarClave: false
+            },
+            JWT_SECRET,
+            { expiresIn: '8h' }
+        );
+
         res.json({
             status: 'ok',
+            token: refreshedToken,
             message: 'Su contraseña ha sido actualizada exitosamente.'
         });
     } catch (err) {
