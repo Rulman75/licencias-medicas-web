@@ -16,7 +16,35 @@ export default function Layout() {
   const [menuPagoDirectoOpen, setMenuPagoDirectoOpen] = useState(false);
   const [menuInfoGestionOpen, setMenuInfoGestionOpen] = useState(false);
   const [menuMantenedorOpen, setMenuMantenedorOpen] = useState(false);
+  const [sidebarOculto, setSidebarOculto] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cmds_licencias_sidebar_oculto') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [userData, setUserData] = useState({ username: '', unidad: '', tipo: 'A', debeCambiarClave: false });
+
+  const toggleSidebar = () => {
+    setSidebarOculto(prev => {
+      const next = !prev;
+      try {
+        localStorage.setItem('cmds_licencias_sidebar_oculto', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   // Modal de Cambio de Contraseña Personal (voluntario u obligatorio si DebeCambiarClave = true)
   const [mostrarCambioClave, setMostrarCambioClave] = useState(false);
@@ -140,10 +168,55 @@ export default function Layout() {
   const puedeVerBRP = MOSTRAR_MODULOS_OCULTOS && (esAdmin || userData.tipo === 'P');
 
   return (
-    <div className="flex flex-col md:flex-row h-screen bg-[#f4f7f6] font-sans text-[#1e293b] print:bg-white print:h-auto">
-      {/* Sidebar Corporativo CMDS (Idéntico a Sistema de Archivo) */}
-      <aside className="w-full md:w-[265px] bg-[#016098] text-white shrink-0 shadow-lg flex flex-col justify-between print:hidden">
+    <div className="flex flex-col md:flex-row h-screen bg-[#f4f7f6] font-sans text-[#1e293b] print:bg-white print:h-auto relative">
+      {/* Pestaña lateral flotante cuando el menú está oculto */}
+      {sidebarOculto && (
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          title="Mostrar menú lateral (Ctrl+B)"
+          className="hidden md:flex fixed top-1/2 -translate-y-1/2 left-0 z-40 bg-[#016098] hover:bg-[#024a8d] text-white py-4 px-1.5 rounded-r-xl shadow-lg border border-l-0 border-white/25 items-center justify-center transition-all hover:px-2.5 cursor-pointer print:hidden"
+        >
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+      )}
+
+      {/* Sidebar Corporativo CMDS (Colapsable para ampliar pantalla) */}
+      <aside
+        className={`${
+          sidebarOculto ? 'hidden' : 'w-full md:w-[265px]'
+        } bg-[#016098] text-white shrink-0 shadow-lg flex flex-col justify-between print:hidden relative transition-all duration-200`}
+      >
+        {/* Pestaña en el borde derecho del sidebar para ocultar con 1 clic en escritorio */}
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          title="Ocultar menú lateral para ampliar pantalla (Ctrl+B)"
+          className="hidden md:flex absolute top-1/2 -translate-y-1/2 -right-3 z-30 w-3.5 h-14 bg-[#016098] hover:bg-[#39BABD] text-white rounded-r-lg shadow-md border border-l-0 border-white/25 items-center justify-center transition-colors cursor-pointer"
+        >
+          <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M15 19l-7-7 7-7" />
+          </svg>
+        </button>
+
         <div className="p-4 overflow-y-auto max-h-[calc(100vh-76px)] custom-scrollbar">
+          {/* Botón superior rápido para ocultar el menú */}
+          <div className="flex justify-end mb-1">
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              title="Ocultar menú lateral para ampliar pantalla (Ctrl+B)"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-white/10 hover:bg-white/20 text-blue-100 hover:text-white text-[11px] font-semibold border border-white/15 transition-colors cursor-pointer"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11 19l-7-7 7-7m8 14l-7-7 7-7" />
+              </svg>
+              <span>Ocultar Menú</span>
+            </button>
+          </div>
+
           {/* Logo / Header del Sidebar */}
           <div className="flex flex-col items-center pb-5 mb-5 border-b border-white/20 text-center">
             <img
@@ -907,6 +980,44 @@ export default function Layout() {
 
       {/* Contenedor Principal Derecho */}
       <div className="flex-1 flex flex-col h-screen overflow-hidden print:h-auto print:overflow-visible">
+        {/* Barra superior compacta visible cuando el menú lateral está oculto */}
+        {sidebarOculto && (
+          <div className="bg-[#016098] text-white px-4 py-2 shadow-sm flex items-center justify-between gap-3 shrink-0 print:hidden">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={toggleSidebar}
+                title="Mostrar menú lateral (Ctrl+B)"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#39BABD] hover:bg-[#2fa5a8] text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M4 6h16M4 12h16M4 18h16" />
+                </svg>
+                <span>Mostrar Menú</span>
+              </button>
+              <span className="text-xs md:text-sm font-bold tracking-wide text-white/95">
+                Sistema de Licencias Médicas CMDS
+              </span>
+              <span
+                title={versionTooltip}
+                className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white/10 text-blue-100 border border-white/15"
+              >
+                Versión {versionDisplay}
+              </span>
+            </div>
+
+            {userData.username && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="hidden sm:inline-flex items-center gap-1.5 bg-[#024a8d] px-2.5 py-1 rounded-full text-blue-100 border border-white/10">
+                  <span className="w-2 h-2 rounded-full bg-green-400"></span>
+                  <span className="font-semibold">{userData.username}</span>
+                  <span className="text-[10px] bg-blue-800 px-1.5 py-0.2 rounded uppercase">{userData.tipo}</span>
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="flex-1 overflow-auto p-5 md:p-7 print:p-0 print:overflow-visible">
           <Outlet />
         </div>
